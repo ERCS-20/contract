@@ -24,14 +24,13 @@ contract ERCS20Factory is Pausable, Ownable {
     /// @notice Emitted when a new ERCS20 pair-like token contract is initialized.
     /// @dev `name` and `symbol` are not indexed, so the original strings stay in the log data.
     /// @param ercs20 The ERCS20 token address.
-    /// @param usdc Placeholder quote token address emitted for compatibility.
-    /// @param pair Pair/contract address (the ERCS20 contract itself).
     /// @param name ERC20 name stored on the new token.
     /// @param symbol Uppercased ERC20 symbol stored on the new token.
     /// @param decimals ERC20 decimals of the new token.
     /// @param totalSupply Initial token supply.
     /// @param usdcSeedAmount Initial quote-side reserve seed.
-    event PairCreated(address indexed ercs20, address indexed usdc, address pair, string name, string symbol, uint8 decimals, uint256 totalSupply, uint256 usdcSeedAmount);
+    /// @param founderAmount Tokens bought with the call's value and sent to `newOwner`. Zero when no value is sent.
+    event PairCreated(address indexed ercs20, string name, string symbol, uint8 decimals, uint256 totalSupply, uint256 usdcSeedAmount, uint256 founderAmount);
 
     /// @notice Deploys a new ERCS20 token contract and transfers its ownership.
     /// @param name ERC20 name for the new token.
@@ -39,7 +38,8 @@ contract ERCS20Factory is Pausable, Ownable {
     /// @param totalSupply Initial token supply minted to the ERCS20 contract itself.
     /// @param usdcAmount Initial quote-side reserve seed (USDC-chain native asset side in implementation).
     /// @param newOwner Address that receives ownership of the new ERCS20 contract.
-    function create(string memory name, string memory symbol, uint256 totalSupply, uint256 usdcAmount, address newOwner) external whenNotPaused {
+    /// @dev `msg.value` buys tokens from the new pool. The tokens are forwarded to `newOwner`.
+    function create(string memory name, string memory symbol, uint256 totalSupply, uint256 usdcAmount, address newOwner) external payable whenNotPaused {
         symbol = _toUpper(symbol);
         require(symbols[symbol] == address(0), "ERCS20Factory: SYMBOL_EXISTS");
 
@@ -48,7 +48,15 @@ contract ERCS20Factory is Pausable, Ownable {
         ercs20.transferOwnership(newOwner);
         ercs20s[address(ercs20)] = true;
 
-        emit PairCreated(address(ercs20), address(0xFFfFfFffFFfffFFfFFfFFFFFffFFFffffFfFFFfF), address(ercs20), name, symbol, ercs20.decimals(), totalSupply, usdcAmount);
+        uint256 founderAmount;
+        if (msg.value > 0) {
+            uint256 beforeBalance = ercs20.balanceOf(address(this));
+            ercs20.buy{value: msg.value}(0, block.timestamp);
+            founderAmount = ercs20.balanceOf(address(this)) - beforeBalance;
+            ercs20.transfer(newOwner, founderAmount);
+        }
+
+        emit PairCreated(address(ercs20), name, symbol, ercs20.decimals(), totalSupply, usdcAmount, founderAmount);
     }
 
     /// @dev Uppercases ASCII letters a-z only; other bytes unchanged.

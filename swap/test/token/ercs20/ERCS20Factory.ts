@@ -7,7 +7,7 @@ const totalSupply = ethers.parseUnits("100000000000", 18);
 const usdcAmount = ethers.parseUnits("10000000", 18);
 
 const pairCreatedIface = new ethers.Interface([
-    "event PairCreated(address indexed ercs20, address indexed usdc, address pair, string name, string symbol, uint8 decimals, uint256 totalSupply, uint256 usdcSeedAmount)",
+    "event PairCreated(address indexed ercs20, string name, string symbol, uint8 decimals, uint256 totalSupply, uint256 usdcSeedAmount, uint256 founderAmount)",
 ]);
 
 /** Parses `PairCreated` from `factory.create` receipt. */
@@ -57,6 +57,7 @@ describe("ERCS20Factory", function () {
         expect(created.decimals).to.equal(18);
         expect(created.totalSupply).to.equal(totalSupply);
         expect(created.usdcSeedAmount).to.equal(usdcAmount);
+        expect(created.founderAmount).to.equal(0n);
 
         const token = await ethers.getContractAt("ERCS20", tokenAddress);
 
@@ -68,6 +69,28 @@ describe("ERCS20Factory", function () {
         expect(await token.owner()).to.equal(tokenOwner.address);
         expect(await factory.ercs20s(tokenAddress)).to.equal(true);
         expect(await factory.symbols(tokenSymbol)).to.equal(tokenAddress);
+    });
+
+    it("create buys with msg.value and sends the tokens to newOwner", async function () {
+        const { deployer, tokenOwner, factory } = await loadFixture(createFixture);
+
+        const quoteIn = ethers.parseUnits("1000", 18);
+        const gross = (quoteIn * totalSupply) / (usdcAmount + quoteIn);
+        const expected = gross - gross / 500n;
+
+        const tx = await factory.create("Bought", "BUY", totalSupply, usdcAmount, tokenOwner.address, { value: quoteIn });
+        const receipt = await tx.wait();
+        expect(receipt).to.not.be.null;
+
+        const created = getPairCreatedFromReceipt(receipt!);
+        expect(created.founderAmount).to.equal(expected);
+
+        const token = await ethers.getContractAt("ERCS20", created.ercs20);
+        expect(await token.balanceOf(tokenOwner.address)).to.equal(expected);
+        expect(await token.balanceOf(await factory.getAddress())).to.equal(0n);
+        expect(await token.balanceOf(deployer.address)).to.equal(0n);
+        expect(await token.usdAmount()).to.equal(usdcAmount + quoteIn);
+        expect(await token.owner()).to.equal(tokenOwner.address);
     });
 
     it("creates distinct tokens", async function () {

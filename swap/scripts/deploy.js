@@ -12,13 +12,12 @@ function pairCreatedFromReceipt(factory, receipt) {
       if (parsed && parsed.name === "PairCreated") {
         return {
           ercs20: parsed.args.ercs20,
-          usdc: parsed.args.usdc,
-          pair: parsed.args.pair,
           name: parsed.args.name,
           symbol: parsed.args.symbol,
           decimals: parsed.args.decimals,
           totalSupply: parsed.args.totalSupply,
           usdcSeedAmount: parsed.args.usdcSeedAmount,
+          founderAmount: parsed.args.founderAmount,
         };
       }
     } catch {
@@ -45,6 +44,7 @@ async function main() {
     decimals: created.decimals.toString(),
     totalSupply: created.totalSupply.toString(),
     usdcSeedAmount: created.usdcSeedAmount.toString(),
+    founderAmount: created.founderAmount.toString(),
   });
 
 }
