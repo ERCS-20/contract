@@ -7,11 +7,11 @@ const totalSupply = ethers.parseUnits("100000000000", 18);
 const usdcAmount = ethers.parseUnits("10000000", 18);
 
 const pairCreatedIface = new ethers.Interface([
-    "event PairCreated(address indexed, address indexed, address, uint256)",
+    "event PairCreated(address indexed ercs20, address indexed usdc, address pair, string name, string symbol, uint8 decimals, uint256 totalSupply, uint256 usdcSeedAmount)",
 ]);
 
-/** Parses `PairCreated` from `factory.create` receipt (emitted in ERCS20 constructor). */
-function getPairCreatedFromReceipt(receipt: TransactionReceipt): { tokenAddress: string; index: bigint } {
+/** Parses `PairCreated` from `factory.create` receipt. */
+function getPairCreatedFromReceipt(receipt: TransactionReceipt) {
     for (const log of receipt.logs) {
         try {
             const parsed = pairCreatedIface.parseLog({
@@ -19,10 +19,7 @@ function getPairCreatedFromReceipt(receipt: TransactionReceipt): { tokenAddress:
                 data: log.data,
             });
             if (parsed !== null && parsed.name === "PairCreated") {
-                const r = parsed.args;
-                const ercs20Address = r[0];
-                const indexArg = r[r.length - 1];
-                return { tokenAddress: ercs20Address, index: BigInt(String(indexArg)) };
+                return parsed.args;
             }
         } catch {
             /* not PairCreated */
@@ -41,10 +38,9 @@ describe("ERCS20Factory", function () {
     it("deploys with deployer as owner", async function () {
         const { deployer, factory } = await loadFixture(createFixture);
         expect(await factory.owner()).to.equal(deployer.address);
-        expect(await factory.index()).to.equal(0n);
     });
 
-    it("create deploys ERCS20, registers it, assigns index, transfers ownership", async function () {
+    it("create deploys ERCS20, registers it, transfers ownership", async function () {
         const { deployer, tokenOwner, factory } = await loadFixture(createFixture);
 
         const tokenName = "Equity Alpha";
@@ -54,8 +50,13 @@ describe("ERCS20Factory", function () {
         const receipt = await tx.wait();
         expect(receipt).to.not.be.null;
 
-        const { tokenAddress, index } = getPairCreatedFromReceipt(receipt!);
-        expect(index).to.equal(0n);
+        const created = getPairCreatedFromReceipt(receipt!);
+        const tokenAddress = created.ercs20;
+        expect(created.name).to.equal(tokenName);
+        expect(created.symbol).to.equal(tokenSymbol);
+        expect(created.decimals).to.equal(18);
+        expect(created.totalSupply).to.equal(totalSupply);
+        expect(created.usdcSeedAmount).to.equal(usdcAmount);
 
         const token = await ethers.getContractAt("ERCS20", tokenAddress);
 
@@ -67,26 +68,22 @@ describe("ERCS20Factory", function () {
         expect(await token.owner()).to.equal(tokenOwner.address);
         expect(await factory.ercs20s(tokenAddress)).to.equal(true);
         expect(await factory.symbols(tokenSymbol)).to.equal(tokenAddress);
-        expect(await factory.index()).to.equal(1n);
     });
 
-    it("increments index across multiple creates", async function () {
+    it("creates distinct tokens", async function () {
         const { tokenOwner, factory } = await loadFixture(createFixture);
 
         const tx0 = await factory.create("A", "SYM_A", totalSupply, usdcAmount, tokenOwner.address);
         const r0 = await tx0.wait();
         expect(r0).to.not.be.null;
-        const { tokenAddress: addr0, index: i0 } = getPairCreatedFromReceipt(r0!);
-        expect(i0).to.equal(0n);
+        const addr0 = getPairCreatedFromReceipt(r0!).ercs20;
 
         const tx1 = await factory.create("B", "SYM_B", totalSupply, usdcAmount, tokenOwner.address);
         const r1 = await tx1.wait();
         expect(r1).to.not.be.null;
-        const { tokenAddress: addr1, index: i1 } = getPairCreatedFromReceipt(r1!);
-        expect(i1).to.equal(1n);
+        const addr1 = getPairCreatedFromReceipt(r1!).ercs20;
 
         expect(addr0).to.not.equal(addr1);
-        expect(await factory.index()).to.equal(2n);
     });
 
     it("reverts create when symbol already exists", async function () {
@@ -105,7 +102,8 @@ describe("ERCS20Factory", function () {
         const tx = await factory.create("Mixed", "abc", totalSupply, usdcAmount, tokenOwner.address);
         const receipt = await tx.wait();
         expect(receipt).to.not.be.null;
-        const { tokenAddress } = getPairCreatedFromReceipt(receipt!);
+        const tokenAddress = getPairCreatedFromReceipt(receipt!).ercs20;
+        expect(getPairCreatedFromReceipt(receipt!).symbol).to.equal("ABC");
 
         const token = await ethers.getContractAt("ERCS20", tokenAddress);
         expect(await token.symbol()).to.equal("ABC");
@@ -133,7 +131,7 @@ describe("ERCS20Factory", function () {
         const txP = await factory.create("P", "SYM_P", totalSupply, usdcAmount, tokenOwner.address);
         const receiptP = await txP.wait();
         expect(receiptP).to.not.be.null;
-        const { tokenAddress: addrP } = getPairCreatedFromReceipt(receiptP!);
+        const addrP = getPairCreatedFromReceipt(receiptP!).ercs20;
         expect(await factory.symbols("SYM_P")).to.equal(addrP);
     });
 

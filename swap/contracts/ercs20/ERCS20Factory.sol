@@ -12,23 +12,26 @@ import "./ERCS20.sol";
 /// @notice Factory contract for deploying and tracking ERCS20 (Equity Request for Comments - Stock 20) instances.
 /// @dev
 /// - Owner can pause/unpause new deployments.
-/// - Each deployment increments `index` and records the new token address.
+/// - Each deployment records the new token address.
 /// - Includes owner-only rescue functions for native quote asset and ERC20 held by this factory.
 contract ERCS20Factory is Pausable, Ownable {
 
-    /// @notice Sequential id assigned to each newly created ERCS20 contract.
-    uint256 public index;
     /// @notice Registry of contracts created by this factory.
     mapping(address => bool) public ercs20s;
     /// @notice Maps symbol string to the ERCS20 token address created for that symbol (zero if unused).
     mapping(string => address) public symbols;
 
     /// @notice Emitted when a new ERCS20 pair-like token contract is initialized.
+    /// @dev `name` and `symbol` are not indexed, so the original strings stay in the log data.
     /// @param ercs20 The ERCS20 token address.
     /// @param usdc Placeholder quote token address emitted for compatibility.
     /// @param pair Pair/contract address (the ERCS20 contract itself).
-    /// @param index Sequential index assigned by the factory/creator.
-    event PairCreated(address indexed ercs20, address indexed usdc, address pair, uint256 index);
+    /// @param name ERC20 name stored on the new token.
+    /// @param symbol Uppercased ERC20 symbol stored on the new token.
+    /// @param decimals ERC20 decimals of the new token.
+    /// @param totalSupply Initial token supply.
+    /// @param usdcSeedAmount Initial quote-side reserve seed.
+    event PairCreated(address indexed ercs20, address indexed usdc, address pair, string name, string symbol, uint8 decimals, uint256 totalSupply, uint256 usdcSeedAmount);
 
     /// @notice Deploys a new ERCS20 token contract and transfers its ownership.
     /// @param name ERC20 name for the new token.
@@ -45,7 +48,7 @@ contract ERCS20Factory is Pausable, Ownable {
         ercs20.transferOwnership(newOwner);
         ercs20s[address(ercs20)] = true;
 
-        emit PairCreated(address(ercs20), address(0xFFfFfFffFFfffFFfFFfFFFFFffFFFffffFfFFFfF), address(ercs20), index++);
+        emit PairCreated(address(ercs20), address(0xFFfFfFffFFfffFFfFFfFFFFFffFFFffffFfFFFfF), address(ercs20), name, symbol, ercs20.decimals(), totalSupply, usdcAmount);
     }
 
     /// @dev Uppercases ASCII letters a-z only; other bytes unchanged.

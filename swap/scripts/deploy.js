@@ -14,7 +14,11 @@ function pairCreatedFromReceipt(factory, receipt) {
           ercs20: parsed.args.ercs20,
           usdc: parsed.args.usdc,
           pair: parsed.args.pair,
-          index: parsed.args.index,
+          name: parsed.args.name,
+          symbol: parsed.args.symbol,
+          decimals: parsed.args.decimals,
+          totalSupply: parsed.args.totalSupply,
+          usdcSeedAmount: parsed.args.usdcSeedAmount,
         };
       }
     } catch {
@@ -27,28 +31,22 @@ function pairCreatedFromReceipt(factory, receipt) {
 async function main() {
   const [deployer] = await ethers.getSigners();
 
-  const meta = await ethers.deployContract("ERCS20Meta");
-  const metaAddr = await meta.getAddress();
-  console.log("ERCS20Meta:", metaAddr);
-
   const factory = await ethers.deployContract("ERCS20Factory");
   const factoryAddr = await factory.getAddress();
   console.log("ERCS20Factory:", factoryAddr);
 
   const tx = await factory.create(name, symbol, totalSupply, usdcAmount, deployer.address);
   const receipt = await tx.wait();
-  const { ercs20, index } = pairCreatedFromReceipt(factory, receipt);
-  console.log("ERCS20 token:", ercs20);
-  console.log("Factory index:", index.toString());
-
-  const snapshot = await meta.get(ercs20);
-  console.log("ERCS20Meta.get:", {
-    name: snapshot[0],
-    symbol: snapshot[1],
-    decimals: snapshot[2],
-    totalSupply: snapshot[3].toString(),
-    usdcSeedAmount: snapshot[4].toString(),
+  const created = pairCreatedFromReceipt(factory, receipt);
+  console.log("ERCS20 token:", created.ercs20);
+  console.log("PairCreated:", {
+    name: created.name,
+    symbol: created.symbol,
+    decimals: created.decimals.toString(),
+    totalSupply: created.totalSupply.toString(),
+    usdcSeedAmount: created.usdcSeedAmount.toString(),
   });
+
 }
 
 main().catch((err) => {
