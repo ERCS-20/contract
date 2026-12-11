@@ -6,6 +6,24 @@ import { hashSpotOrderStruct, signSpotOrder, type SpotOrderMessage } from "./hel
 
 type Fulfillment = { makerAmount: bigint; takerAmount: bigint };
 
+async function settledCount(
+  ex: {
+    simulate: {
+      settleTradesBatch: (
+        args: [ReturnType<typeof oneSettlementBatch>],
+        opts: { account: `0x${string}` },
+      ) => Promise<{ result: bigint }>;
+    };
+    write: { settleTradesBatch: (args: [ReturnType<typeof oneSettlementBatch>]) => Promise<unknown> };
+  },
+  account: `0x${string}`,
+  batch: ReturnType<typeof oneSettlementBatch>,
+) {
+  const { result } = await ex.simulate.settleTradesBatch([batch], { account });
+  await ex.write.settleTradesBatch([batch]);
+  return result;
+}
+
 function oneSettlementBatch(
   takerOrder: SpotOrderMessage,
   takerSignature: `0x${string}`,
@@ -83,12 +101,18 @@ describe("SpotExchange", async function () {
     const typeHash = await exchange.read.SPOT_ORDER_TYPEHASH();
     const makerOrderHash = hashSpotOrderStruct(typeHash, makerOrder);
     const takerOrderHash = hashSpotOrderStruct(typeHash, takerOrder);
+    const expiredTaker = { ...takerOrder, salt: 3n, expiry: 1n };
+    const expiredSig = await signSpotOrder(taker, chainId, exchange.address, expiredTaker);
     const fromBlock = await publicClient.getBlockNumber();
-    await ex.write.settleTradesBatch([
-      oneSettlementBatch(takerOrder, takerSig, [makerOrder], [makerSig], [
+    const succeeded = await settledCount(ex, relayer.account.address, [
+      ...oneSettlementBatch(expiredTaker, expiredSig, [makerOrder], [makerSig], [
+        { makerAmount: makerAmt, takerAmount: takerAmt },
+      ]),
+      ...oneSettlementBatch(takerOrder, takerSig, [makerOrder], [makerSig], [
         { makerAmount: makerAmt, takerAmount: takerAmt },
       ]),
     ]);
+    assert.equal(succeeded, 1n);
     const events = await publicClient.getContractEvents({
       address: exchange.address,
       abi: exchange.abi,
@@ -200,14 +224,15 @@ describe("SpotExchange", async function () {
       client: { public: publicClient, wallet: relayer },
     });
 
-    await viem.assertions.revertWithCustomError(
-      ex.write.settleTradesBatch([
+    assert.equal(
+      await settledCount(
+        ex,
+        relayer.account.address,
         oneSettlementBatch(takerOrder, takerSig, [makerOrder], [makerSig], [
           { makerAmount: makerAmt, takerAmount: takerAmt },
         ]),
-      ]),
-      exchange,
-      "OrderExpired",
+      ),
+      0n,
     );
   });
 
@@ -247,14 +272,15 @@ describe("SpotExchange", async function () {
       client: { public: publicClient, wallet: relayer },
     });
 
-    await viem.assertions.revertWithCustomError(
-      ex.write.settleTradesBatch([
+    assert.equal(
+      await settledCount(
+        ex,
+        relayer.account.address,
         oneSettlementBatch(takerOrder, takerSig, [makerOrder], [makerSig], [
           { makerAmount: makerAmt, takerAmount: takerAmt - 1n },
         ]),
-      ]),
-      exchange,
-      "MakerPriceInvalid",
+      ),
+      0n,
     );
   });
 
@@ -309,14 +335,15 @@ describe("SpotExchange", async function () {
       client: { public: publicClient, wallet: relayer },
     });
 
-    await viem.assertions.revertWithCustomError(
-      ex.write.settleTradesBatch([
+    assert.equal(
+      await settledCount(
+        ex,
+        relayer.account.address,
         oneSettlementBatch(takerOrder, takerSig, [makerOrder], [makerSig], [
           { makerAmount: 99n, takerAmount: 149n },
         ]),
-      ]),
-      exchange,
-      "TakerPriceInvalid",
+      ),
+      0n,
     );
   });
 
@@ -356,14 +383,15 @@ describe("SpotExchange", async function () {
       client: { public: publicClient, wallet: relayer },
     });
 
-    await viem.assertions.revertWithCustomError(
-      ex.write.settleTradesBatch([
+    assert.equal(
+      await settledCount(
+        ex,
+        relayer.account.address,
         oneSettlementBatch(takerOrder, takerSig, [makerOrder], [makerSig], [
           { makerAmount: makerAmt, takerAmount: takerAmt },
         ]),
-      ]),
-      exchange,
-      "TokenPairMismatch",
+      ),
+      0n,
     );
   });
 
@@ -427,19 +455,20 @@ describe("SpotExchange", async function () {
         timeInForce: 1,
       };
       const takerSig = await signSpotOrder(taker, chainId, exchange.address, takerOrder);
-      await ex.write.settleTradesBatch([
+      return settledCount(
+        ex,
+        relayer.account.address,
         oneSettlementBatch(takerOrder, takerSig, [makerOrder], [makerSig], [
           { makerAmount: fillA, takerAmount: fillB },
         ]),
-      ]);
+      );
     };
 
     await run(61n, 6000n, 12000n);
-    await viem.assertions.revertWithCustomError(
-      run(62n, 5000n, 10000n),
-      exchange,
-      "MakerOverfilled",
-    );
+    const typeHash = await exchange.read.SPOT_ORDER_TYPEHASH();
+    const filledBefore = await exchange.read.filledAmount([hashSpotOrderStruct(typeHash, makerOrder)]);
+    assert.equal(await run(62n, 5000n, 10000n), 0n);
+    assert.equal(await exchange.read.filledAmount([hashSpotOrderStruct(typeHash, makerOrder)]), filledBefore);
   });
 
   it("reverts TakerOverfilled when fill exceeds taker makerAmount", async function () {
@@ -491,14 +520,15 @@ describe("SpotExchange", async function () {
       client: { public: publicClient, wallet: relayer },
     });
 
-    await viem.assertions.revertWithCustomError(
-      ex.write.settleTradesBatch([
+    assert.equal(
+      await settledCount(
+        ex,
+        relayer.account.address,
         oneSettlementBatch(takerOrder, takerSig, [makerOrder], [makerSig], [
           { makerAmount: 6000n, takerAmount: 12_000n },
         ]),
-      ]),
-      exchange,
-      "TakerOverfilled",
+      ),
+      0n,
     );
   });
 

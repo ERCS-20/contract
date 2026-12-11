@@ -58,6 +58,7 @@ contract SpotExchange is Ownable {
     event VaultSet(address indexed vault);
 
     error NotOperator();
+    error InsufficientGas();
     error OrderExpired();
     error MakerPriceInvalid();
     error TakerPriceInvalid();
@@ -126,21 +127,43 @@ contract SpotExchange is Ownable {
         emit OperatorSet(account, allowed);
     }
 
-    function settleTradesBatch(TradeSettlement[] calldata settlements) external onlyOperator {
+    /// @notice Settle each row on its own. A failing row is skipped. Returns how many rows succeeded.
+    /// @dev Each row is a call back into this contract, so a revert undoes only that row.
+    ///      An out-of-gas call reverts the whole transaction, which forces gas estimation high enough for the inner call.
+    function settleTradesBatch(TradeSettlement[] calldata settlements) external onlyOperator returns (uint256 succeeded) {
         uint256 length = settlements.length;
         for (uint256 i; i < length; ) {
-            _settleTrades(settlements[i].takerOrder, settlements[i].takerSignature, settlements[i].makerOrders, settlements[i].makerSignatures, settlements[i].fulfillments);
+            uint256 gasBefore = gasleft();
+            (bool ok,) = address(this).call(abi.encodeCall(this.settleTrade, (settlements[i])));
+            if (ok) {
+                unchecked {
+                    ++succeeded;
+                }
+            } else if (gasleft() < gasBefore / 64) {
+                // EIP-150 keeps 1/64 of the gas for the caller. That little remaining means the inner call ran out of gas, not that the order was rejected.
+                // An out-of-gas call has no revert data, so report this case directly.
+                revert InsufficientGas();
+            }
             unchecked {
                 ++i;
             }
         }
     }
 
-    /// @notice Settles a batch of trades between one taker order and multiple maker orders.
-    /// @dev
-    /// - Verifies EIP-712 signatures for taker and each maker.
-    /// - Enforces price constraints and non-overfilling per order hash.
-    /// - Computes fees for both sides and calls the vault for transfers.
+    /// @dev External so a revert rolls back only this row. Callable only by this contract.
+    function settleTrade(TradeSettlement calldata settlement) external {
+        if (msg.sender != address(this)) revert NotOperator();
+        _settleTrades(
+            settlement.takerOrder,
+            settlement.takerSignature,
+            settlement.makerOrders,
+            settlement.makerSignatures,
+            settlement.fulfillments
+        );
+    }
+
+    /// @notice Settles one taker order against its maker orders.
+    /// @dev Reverts on a bad row. `settleTradesBatch` catches that revert and continues.
     function _settleTrades(
         SpotOrder calldata takerOrder,
         bytes calldata takerSignature,
@@ -149,7 +172,7 @@ contract SpotExchange is Ownable {
         Fulfillment[] calldata fulfillments
     ) internal {
         uint256 length = makerOrders.length;
-        require(length == makerSignatures.length && length == fulfillments.length,"length mismatch");
+        require(length == makerSignatures.length && length == fulfillments.length, "length mismatch");
 
         // Verify taker signature and expiry.
         _verifyOrder(takerOrder, takerSignature);
@@ -158,7 +181,6 @@ contract SpotExchange is Ownable {
         uint256 totalMakerAmount;
         uint256 totalTakerAmount;
 
-        // Compute taker order hash.
         bytes32 takerHash = _hashOrder(takerOrder);
 
         for (uint256 i; i < length; ) {
@@ -169,7 +191,7 @@ contract SpotExchange is Ownable {
             _verifyOrder(makerOrder, makerSignatures[i]);
 
             // Verify token pair matches.
-            if (makerOrder.makerToken != takerOrder.takerToken|| makerOrder.takerToken != takerOrder.makerToken) {
+            if (makerOrder.makerToken != takerOrder.takerToken || makerOrder.takerToken != takerOrder.makerToken) {
                 revert TokenPairMismatch();
             }
 
@@ -181,6 +203,7 @@ contract SpotExchange is Ownable {
             filledAmount[makerHash] = newFilled;
 
             // Price constraint for this maker using its own fulfillment.
+            // Cross-multiply to avoid division: takerAmount / makerAmount >= order.takerAmount / order.makerAmount.
             if (f.takerAmount * makerOrder.makerAmount < f.makerAmount * makerOrder.takerAmount) {
                 revert MakerPriceInvalid();
             }
@@ -188,10 +211,8 @@ contract SpotExchange is Ownable {
             totalMakerAmount += f.makerAmount;
             totalTakerAmount += f.takerAmount;
 
-            // Taker fee: on takerToken they receive.
+            // Taker fee: on takerToken they receive. Maker fee: on makerToken they receive.
             uint256 takerFee = (f.takerAmount * FEE_NUMERATOR) / FEE_DENOMINATOR;
-
-            // Maker fee: on makerToken they receive.
             uint256 makerFee = (f.makerAmount * FEE_NUMERATOR) / FEE_DENOMINATOR;
 
             // Maker gives makerToken to taker.
@@ -230,13 +251,13 @@ contract SpotExchange is Ownable {
             }
         }
 
-        // Verify taker order price constraint.
+        // Verify taker fill stays within the order's makerAmount.
         uint256 prevTakerFilled = filledAmount[takerHash];
         uint256 newTakerFilled = prevTakerFilled + totalTakerAmount;
         if (newTakerFilled > takerOrder.makerAmount) revert TakerOverfilled();
         filledAmount[takerHash] = newTakerFilled;
 
-        // Price constraint for taker order using aggregated actual amounts.
+        // Price constraint for the taker order using aggregated actual amounts.
         if (totalMakerAmount * takerOrder.makerAmount < totalTakerAmount * takerOrder.takerAmount) {
             revert TakerPriceInvalid();
         }
@@ -263,9 +284,7 @@ contract SpotExchange is Ownable {
     /// @notice Verifies an order's signature and expiry.
     function _verifyOrder(SpotOrder calldata order, bytes calldata signature) internal view {
         if (block.timestamp > order.expiry) revert OrderExpired();
-        bytes32 digest = keccak256(
-            abi.encodePacked("\x19\x01", DOMAIN_SEPARATOR, _hashOrder(order))
-        );
+        bytes32 digest = keccak256(abi.encodePacked("\x19\x01", DOMAIN_SEPARATOR, _hashOrder(order)));
         address recovered = digest.recover(signature);
         require(recovered == order.maker, "bad sig");
     }
