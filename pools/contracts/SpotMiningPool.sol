@@ -53,10 +53,14 @@ contract SpotMiningPool is Ownable, ReentrancyGuard {
     event WithdrawerSet(address indexed withdrawer);
     event Paused(address indexed account);
     event Unpaused(address indexed account);
-    event MiningEnabledSet(address indexed rewardToken, bool enabled);
-    event Staked(address indexed user, address indexed rewardToken, uint256 amount, uint256 userHalf);
-    event Unstaked(address indexed user, address indexed rewardToken, uint256 amount, uint256 userHalf);
-    event Claimed(address indexed user, address indexed rewardToken, uint256 userHalf);
+    /// @dev `accPerShare` is the post-sync value after enabling or disabling mining.
+    event MiningEnabledSet(address indexed rewardToken, bool enabled, uint256 accPerShare);
+    /// @dev `userStaked` / `debt` / `accPerShare` are post-update values for the indexer.
+    event Staked(address indexed user, address indexed rewardToken, uint256 amount, uint256 userHalf, uint256 userStaked, uint256 debt, uint256 accPerShare);
+    event Unstaked(address indexed user, address indexed rewardToken, uint256 amount, uint256 userHalf, uint256 userStaked, uint256 debt, uint256 accPerShare);
+    event Claimed(address indexed user, address indexed rewardToken, uint256 userHalf, uint256 debt, uint256 accPerShare);
+    event PayReward(address indexed user, address indexed rewardToken, uint256 userHalf);
+    /// @dev User stake and debt are zeroed. Pool `totalStaked` is left unchanged.
     event StakeWithdrawn(address indexed user, address indexed rewardToken, uint256 amount);
     event SystemWithdrawn(address indexed to, address indexed rewardToken, uint256 amount);
     event Rescued(address indexed token, address indexed to, uint256 amount);
@@ -131,7 +135,7 @@ contract SpotMiningPool is Ownable, ReentrancyGuard {
             emit PoolCreated(address(this), rewardToken, token.symbol(), token.name(), token.decimals(), fees);
         }
         RewardBucket.setEnabled(_buckets[rewardToken], enabled, fees);
-        emit MiningEnabledSet(rewardToken, enabled);
+        emit MiningEnabledSet(rewardToken, enabled, _buckets[rewardToken].accPerShare);
     }
 
     function miningEnabled(address rewardToken) external view returns (bool) {
@@ -161,19 +165,26 @@ contract SpotMiningPool is Ownable, ReentrancyGuard {
         uint256 userHalf = RewardBucket.stake(_buckets[rewardToken], msg.sender, amount, vault.tokenFees(rewardToken));
         stakeToken.safeTransferFrom(msg.sender, address(this), amount);
         _payReward(rewardToken, userHalf);
-        emit Staked(msg.sender, rewardToken, amount, userHalf);
+        RewardBucket.Bucket storage b = _buckets[rewardToken];
+        RewardBucket.UserInfo storage u = b.users[msg.sender];
+        emit Staked(msg.sender, rewardToken, amount, userHalf, u.staked, u.debt, b.accPerShare);
     }
 
     function unstake(address rewardToken, uint256 amount) external whenNotPaused nonReentrant {
         uint256 userHalf = RewardBucket.unstake(_buckets[rewardToken], msg.sender, amount, vault.tokenFees(rewardToken));
         stakeToken.safeTransfer(msg.sender, amount);
         _payReward(rewardToken, userHalf);
-        emit Unstaked(msg.sender, rewardToken, amount, userHalf);
+        RewardBucket.Bucket storage b = _buckets[rewardToken];
+        RewardBucket.UserInfo storage u = b.users[msg.sender];
+        emit Unstaked(msg.sender, rewardToken, amount, userHalf, u.staked, u.debt, b.accPerShare);
     }
 
     function claim(address rewardToken) external whenNotPaused nonReentrant {
         uint256 userHalf = RewardBucket.harvest(_buckets[rewardToken], msg.sender, vault.tokenFees(rewardToken));
         _payReward(rewardToken, userHalf);
+        RewardBucket.Bucket storage b = _buckets[rewardToken];
+        RewardBucket.UserInfo storage u = b.users[msg.sender];
+        emit Claimed(msg.sender, rewardToken, userHalf, u.debt, b.accPerShare);
     }
 
     /// @notice Return this user's staked OBX for `rewardToken` after the pool is paused.
@@ -216,7 +227,7 @@ contract SpotMiningPool is Ownable, ReentrancyGuard {
     function _payReward(address rewardToken, uint256 userHalf) private {
         if (userHalf == 0) return;
         _pullAndPay(rewardToken, userHalf);
-        emit Claimed(msg.sender, rewardToken, userHalf);
+        emit PayReward(msg.sender, rewardToken, userHalf);
     }
 
     function _pullAndPay(address rewardToken, uint256 userHalf) private {

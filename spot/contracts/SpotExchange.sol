@@ -40,19 +40,9 @@ contract SpotExchange is Ownable {
     mapping(bytes32 => uint256) public filledAmount;
     event OperatorSet(address indexed account, bool allowed);
 
-    /// @notice Emitted for each maker-taker fill in `settleTrades`.
-    event TradeExecuted(
-        address indexed maker,
-        address indexed taker,
-        bytes32 makerOrderHash,
-        bytes32 takerOrderHash,
-        address makerToken,
-        address takerToken,
-        uint256 makerAmount,
-        uint256 takerAmount,
-        uint256 makerFee,
-        uint256 takerFee
-    );
+    /// @notice Emitted once per maker fill that settles. A skipped row emits nothing.
+    /// @dev `fillId` is the off-chain `settlement_fills.id`. The contract copies it through and does not check it.
+    event TradeSettled(address indexed maker, address indexed taker, bytes32 makerOrderHash, bytes32 takerOrderHash, address makerToken, address takerToken, uint256 makerAmount, uint256 takerAmount, uint256 makerFee, uint256 takerFee, uint256 fillId);
 
     /// @notice Emitted when the vault is set.  
     event VaultSet(address indexed vault);
@@ -83,6 +73,8 @@ contract SpotExchange is Ownable {
     struct Fulfillment {
         uint256 takerAmount;
         uint256 makerAmount;
+        /// @notice Off-chain `settlement_fills.id`. Echoed on `TradeSettled` when this fill settles.
+        uint256 fillId;
     }
 
     struct TradeSettlement {
@@ -233,7 +225,7 @@ contract SpotExchange is Ownable {
                 takerFee
             );
 
-            emit TradeExecuted(
+            emit TradeSettled(
                 makerOrder.maker,
                 takerOrder.maker,
                 makerHash,
@@ -243,7 +235,8 @@ contract SpotExchange is Ownable {
                 f.makerAmount,
                 f.takerAmount,
                 makerFee,
-                takerFee
+                takerFee,
+                f.fillId
             );
 
             unchecked {

@@ -20,9 +20,9 @@ async function main() {
   const { viem } = await network.getOrCreate();
   const [deployer] = await viem.getWalletClients();
 
-  const stakeToken = "0xCafac3dD18aC6c6e92c921884f9E4176737C052c";
-  const spotVault = "0x0165878a594ca255338adfa4d48449f69242eb8f";
-  const perpsVault = "0x0dcd1bf9a1b36ce34237eeafef220932846bcd82";
+  const stakeToken = "0xa16E02E87b7454126E5E10d957A927A7F5B5d2be";
+  const spotVault = "0x5fc8d32690cc91d4c39d9d3abcbd16989f875707";
+  const perpsVault = "0xa51c1fc2f0d1a1b8494ed1fe312d7c3a78ed91c0";
 
   const operator = "0x90F79bf6EB2c4f870365E785982E1f101E93b906";
   const withdrawer = "0xa0Ee7A142d267C1f36714E4a8F75612F20a79720";

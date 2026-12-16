@@ -51,9 +51,12 @@ contract PerpsMiningPool is Ownable, ReentrancyGuard {
     event WithdrawerSet(address indexed withdrawer);
     event Paused(address indexed account);
     event Unpaused(address indexed account);
-    event Staked(address indexed user, uint256 amount, uint256 userHalf);
-    event Unstaked(address indexed user, uint256 amount, uint256 userHalf);
-    event Claimed(address indexed user, uint256 userHalf);
+    /// @dev `userStaked` / `debt` / `accPerShare` are post-update values for the indexer.
+    event Staked(address indexed user, uint256 amount, uint256 userHalf, uint256 userStaked, uint256 debt, uint256 accPerShare);
+    event Unstaked(address indexed user, uint256 amount, uint256 userHalf, uint256 userStaked, uint256 debt, uint256 accPerShare);
+    event Claimed(address indexed user, uint256 userHalf, uint256 debt, uint256 accPerShare);
+    event PayReward(address indexed user, uint256 userHalf);
+    /// @dev User stake and debt are zeroed. Pool `totalStaked` is left unchanged.
     event StakeWithdrawn(address indexed user, uint256 amount);
     event SystemWithdrawn(address indexed to, uint256 amount);
     event Rescued(address indexed token, address indexed to, uint256 amount);
@@ -140,18 +143,23 @@ contract PerpsMiningPool is Ownable, ReentrancyGuard {
         uint256 userHalf = RewardBucket.stake(_bucket, msg.sender, amount, vault.protocolFees());
         stakeToken.safeTransferFrom(msg.sender, address(this), amount);
         _payReward(userHalf);
-        emit Staked(msg.sender, amount, userHalf);
+        RewardBucket.UserInfo storage u = _bucket.users[msg.sender];
+        emit Staked(msg.sender, amount, userHalf, u.staked, u.debt, _bucket.accPerShare);
     }
 
     function unstake(uint256 amount) external whenNotPaused nonReentrant {
         uint256 userHalf = RewardBucket.unstake(_bucket, msg.sender, amount, vault.protocolFees());
         stakeToken.safeTransfer(msg.sender, amount);
         _payReward(userHalf);
-        emit Unstaked(msg.sender, amount, userHalf);
+        RewardBucket.UserInfo storage u = _bucket.users[msg.sender];
+        emit Unstaked(msg.sender, amount, userHalf, u.staked, u.debt, _bucket.accPerShare);
     }
 
     function claim() external whenNotPaused nonReentrant {
-        _payReward(RewardBucket.harvest(_bucket, msg.sender, vault.protocolFees()));
+        uint256 userHalf = RewardBucket.harvest(_bucket, msg.sender, vault.protocolFees());
+        _payReward(userHalf);
+        RewardBucket.UserInfo storage u = _bucket.users[msg.sender];
+        emit Claimed(msg.sender, userHalf, u.debt, _bucket.accPerShare);
     }
 
     /// @notice Return this user's staked OBX after the pool is paused.
@@ -187,7 +195,7 @@ contract PerpsMiningPool is Ownable, ReentrancyGuard {
         vault.claimFees(userHalf * 2);
         systemNative += userHalf;
         _payNative(msg.sender, userHalf);
-        emit Claimed(msg.sender, userHalf);
+        emit PayReward(msg.sender, userHalf);
     }
 
     function _payNative(address to, uint256 amount) private {

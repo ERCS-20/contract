@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { deploySpotSystem } from "./helpers/fixture.js";
 import { hashSpotOrderStruct, signSpotOrder, type SpotOrderMessage } from "./helpers/eip712.js";
 
-type Fulfillment = { makerAmount: bigint; takerAmount: bigint };
+type Fulfillment = { makerAmount: bigint; takerAmount: bigint; fillId: bigint };
 
 async function settledCount(
   ex: {
@@ -106,17 +106,17 @@ describe("SpotExchange", async function () {
     const fromBlock = await publicClient.getBlockNumber();
     const succeeded = await settledCount(ex, relayer.account.address, [
       ...oneSettlementBatch(expiredTaker, expiredSig, [makerOrder], [makerSig], [
-        { makerAmount: makerAmt, takerAmount: takerAmt },
+        { makerAmount: makerAmt, takerAmount: takerAmt, fillId: 11n },
       ]),
       ...oneSettlementBatch(takerOrder, takerSig, [makerOrder], [makerSig], [
-        { makerAmount: makerAmt, takerAmount: takerAmt },
+        { makerAmount: makerAmt, takerAmount: takerAmt, fillId: 22n },
       ]),
     ]);
     assert.equal(succeeded, 1n);
     const events = await publicClient.getContractEvents({
       address: exchange.address,
       abi: exchange.abi,
-      eventName: "TradeExecuted",
+      eventName: "TradeSettled",
       fromBlock,
       strict: true,
     });
@@ -132,6 +132,7 @@ describe("SpotExchange", async function () {
     assert.equal(evt.takerAmount, takerAmt);
     assert.equal(evt.makerFee, makerFee);
     assert.equal(evt.takerFee, takerFee);
+    assert.equal(evt.fillId, 22n);
 
     assert.equal(await vault.read.balances([maker.account.address, tokenA.address]), makerAmt);
     assert.equal(await vault.read.balances([maker.account.address, tokenB.address]),takerAmt - takerFee);
@@ -181,7 +182,7 @@ describe("SpotExchange", async function () {
     await viem.assertions.revertWithCustomError(
       exAsTaker.write.settleTradesBatch([
         oneSettlementBatch(takerOrder, takerSig, [makerOrder], [makerSig], [
-          { makerAmount: makerAmt, takerAmount: takerAmt },
+          { makerAmount: makerAmt, takerAmount: takerAmt, fillId: 1n },
         ]),
       ]),
       exchange,
@@ -229,7 +230,7 @@ describe("SpotExchange", async function () {
         ex,
         relayer.account.address,
         oneSettlementBatch(takerOrder, takerSig, [makerOrder], [makerSig], [
-          { makerAmount: makerAmt, takerAmount: takerAmt },
+          { makerAmount: makerAmt, takerAmount: takerAmt, fillId: 1n },
         ]),
       ),
       0n,
@@ -277,7 +278,7 @@ describe("SpotExchange", async function () {
         ex,
         relayer.account.address,
         oneSettlementBatch(takerOrder, takerSig, [makerOrder], [makerSig], [
-          { makerAmount: makerAmt, takerAmount: takerAmt - 1n },
+          { makerAmount: makerAmt, takerAmount: takerAmt - 1n, fillId: 1n },
         ]),
       ),
       0n,
@@ -340,7 +341,7 @@ describe("SpotExchange", async function () {
         ex,
         relayer.account.address,
         oneSettlementBatch(takerOrder, takerSig, [makerOrder], [makerSig], [
-          { makerAmount: 99n, takerAmount: 149n },
+          { makerAmount: 99n, takerAmount: 149n, fillId: 1n },
         ]),
       ),
       0n,
@@ -388,7 +389,7 @@ describe("SpotExchange", async function () {
         ex,
         relayer.account.address,
         oneSettlementBatch(takerOrder, takerSig, [makerOrder], [makerSig], [
-          { makerAmount: makerAmt, takerAmount: takerAmt },
+          { makerAmount: makerAmt, takerAmount: takerAmt, fillId: 1n },
         ]),
       ),
       0n,
@@ -459,7 +460,7 @@ describe("SpotExchange", async function () {
         ex,
         relayer.account.address,
         oneSettlementBatch(takerOrder, takerSig, [makerOrder], [makerSig], [
-          { makerAmount: fillA, takerAmount: fillB },
+          { makerAmount: fillA, takerAmount: fillB, fillId: 1n },
         ]),
       );
     };
@@ -525,7 +526,7 @@ describe("SpotExchange", async function () {
         ex,
         relayer.account.address,
         oneSettlementBatch(takerOrder, takerSig, [makerOrder], [makerSig], [
-          { makerAmount: 6000n, takerAmount: 12_000n },
+          { makerAmount: 6000n, takerAmount: 12_000n, fillId: 1n },
         ]),
       ),
       0n,
@@ -596,7 +597,7 @@ describe("SpotExchange", async function () {
       const takerSig = await signSpotOrder(taker, chainId, exchange.address, takerOrder);
       await ex.write.settleTradesBatch([
         oneSettlementBatch(takerOrder, takerSig, [makerOrder], [makerSig], [
-          { makerAmount: halfA, takerAmount: halfB },
+          { makerAmount: halfA, takerAmount: halfB, fillId: 1n },
         ]),
       ]);
     };
